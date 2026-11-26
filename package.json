@@ -7,10 +7,14 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "tsc --noEmit && vite build",
+    "build:dev": "tsc --noEmit && vite build --mode devtools",
     "preview": "vite preview --host 0.0.0.0",
     "android:sync": "npm run build && cap sync android",
+    "android:sync:dev": "npm run build:dev && cap sync android",
     "android:open": "cap open android",
-    "android:run": "npm run build && cap run android"
+    "android:run": "npm run build && cap run android",
+    "apk": "npm run android:sync && cd android && ./gradlew assembleDebug",
+    "apk:dev": "npm run android:sync:dev && cd android && ./gradlew assembleDebug"
   },
   "dependencies": {
     "@capacitor/android": "^8.6.2",

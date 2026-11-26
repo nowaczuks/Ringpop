@@ -102,6 +102,9 @@ interface Dust {
 
 const CONFETTI = ['#fbbf24', '#f472b6', '#5eead4', '#a78bfa', '#f87171', '#fde68a'];
 
+/** Share of the bounce-chaos lean that carries over to the next bounce. */
+const BOUNCE_LEAN_MEMORY = 0.85;
+
 const makeParticle = (overrides: Partial<Particle> & Pick<Particle, 'kind' | 'x' | 'y'>): Particle => ({
   vx: 0,
   vy: 0,
@@ -139,6 +142,8 @@ export class Game {
   private paused = false;
 
   phase: GamePhase = 'menu';
+  /** Dev panel switch: hazards behave like plain wall instead of killing. */
+  invincible = false;
   private mode: GameMode = MODES.gravity;
   private ring!: Ring;
   private outerRings: Ring[] = [];
@@ -166,6 +171,10 @@ export class Game {
   private ringFlash = 0;
 
   private boostHeld = false;
+  /** A slam happened and the ball has not touched a wall since. */
+  private slamPending = false;
+  /** Wandering lean (-1..1) of the bounce-chaos tilt, see resolveCollision. */
+  private bounceLean = 0;
   private boostCooldown = 0;
   private boostGlow = 0;
   private aimX = 0;
@@ -173,6 +182,8 @@ export class Game {
   private hasAim = false;
   private lastBounceSound = 0;
   private attractBoost = 0.8;
+  /** Unscaled spin of the most recently spawned ring (see pickSpin). */
+  private lastSpin = 0;
 
   constructor(canvas: HTMLCanvasElement, sound: Sound, cb: GameCallbacks = {}) {
     this.canvas = canvas;
@@ -215,6 +226,7 @@ export class Game {
     this.paused = false;
     this.phase = 'playing';
     this.boostHeld = false;
+    this.slamPending = false;
     this.boostCooldown = 0;
     this.boostGlow = 0;
     this.particles = [];
@@ -245,6 +257,7 @@ export class Game {
     this.buildRings(0);
     this.ball = this.createBall();
     this.boostHeld = false;
+    this.slamPending = false;
     this.attractBoost = 0.9;
   }
 
@@ -274,7 +287,7 @@ export class Game {
       this.hasAim = false;
       if (this.boostCooldown <= 0) {
         this.slam();
-        this.boostCooldown = 0.16;
+        this.boostCooldown = this.mode.tapCooldown;
       }
       return;
     }
@@ -286,7 +299,7 @@ export class Game {
     }
     if (this.boostCooldown <= 0) {
       this.boost(false, x, y);
-      this.boostCooldown = 0.12;
+      this.boostCooldown = this.mode.tapCooldown;
     }
   }
 
@@ -310,6 +323,11 @@ export class Game {
 
   getMode(): GameMode {
     return this.mode;
+  }
+
+  /** Current ball speed in px/s (dev panel readout). */
+  getBallSpeed(): number {
+    return this.ball ? Math.hypot(this.ball.vx, this.ball.vy) : 0;
   }
 
   private accent(): string {
@@ -463,8 +481,8 @@ export class Game {
     }
 
     const menuSpin = this.phase === 'menu' ? 0.55 : 1;
-    const spinBase = rand(this.mode.spinMin, this.mode.spinMax) * menuSpin;
-    const spin = (Math.random() < 0.5 ? -1 : 1) * spinBase * (1 + Math.min(level, 24) * 0.012);
+    const levelSpin = 1 + Math.min(level, 24) * 0.012;
+    const spin = this.pickSpin() * menuSpin * levelSpin;
 
     return {
       x: this.cx,
@@ -494,6 +512,23 @@ export class Game {
     const bMid = norm(bStart + bSize / 2);
     const delta = Math.abs(Math.atan2(Math.sin(aMid - bMid), Math.cos(aMid - bMid)));
     return delta < (aSize + bSize) / 2;
+  }
+
+  /**
+   * Random signed spin (rad/s) for a new ring, before menu/level scaling.
+   * Rings are spawned inside-out, so `lastSpin` belongs to the ring directly
+   * inside this one; re-roll if the two would turn almost alike.
+   */
+  private pickSpin(): number {
+    const { spinMin, spinMax } = this.mode;
+    const minDiff = (spinMax - spinMin) * 0.3;
+    let spin = 0;
+    for (let i = 0; i < 8; i += 1) {
+      spin = (Math.random() < 0.5 ? -1 : 1) * rand(spinMin, spinMax);
+      if (Math.abs(spin - this.lastSpin) >= minDiff) break;
+    }
+    this.lastSpin = spin;
+    return spin;
   }
 
   /** Create a ring and advance the colour sequence. */
@@ -572,23 +607,53 @@ export class Game {
   private updateMenu(dt: number): void {
     this.attractBoost -= dt;
     if (this.attractBoost <= 0) {
-      this.boost(true);
+      // The demo ball escapes through real breaches. If a ring has held it
+      // for a while, the demo "player" aims for a breach so the menu keeps moving.
+      if (this.ring.age > 4) {
+        this.aimAtBreach();
+      } else {
+        this.boost(true);
+      }
       this.attractBoost = rand(0.55, 1.35);
     }
-    if (this.ring.age > 8.5) this.popRing(true);
     this.stepBall(dt);
     this.updateTrail();
+  }
+
+  /**
+   * Menu demo: point the ball at the middle of a random breach, leading the
+   * ring's rotation by the time the ball needs to get there.
+   */
+  private aimAtBreach(): void {
+    const b = this.ball;
+    const ring = this.ring;
+    if (!b || this.ballDead) return;
+    const gap = pick(ring.gaps);
+    const speed = Math.max(Math.hypot(b.vx, b.vy), this.mode.baseSpeed);
+    let a = ring.rotation + gap.start + gap.size / 2;
+    for (let i = 0; i < 2; i += 1) {
+      const tx = ring.x + Math.cos(a) * ring.radius;
+      const ty = ring.y + Math.sin(a) * ring.radius;
+      const eta = Math.hypot(tx - b.x, ty - b.y) / speed;
+      a = ring.rotation + gap.start + gap.size / 2 + ring.spin * eta;
+    }
+    const dx = ring.x + Math.cos(a) * ring.radius - b.x;
+    const dy = ring.y + Math.sin(a) * ring.radius - b.y;
+    const d = Math.hypot(dx, dy) || 1;
+    b.vx = (dx / d) * speed;
+    b.vy = (dy / d) * speed;
+    this.boostGlow = 1;
+    this.spawnBoostSparks(dx / d, dy / d);
   }
 
   private updatePlaying(dt: number): void {
     if (this.boostHeld && this.boostCooldown <= 0) {
       if (this.mode.control === 'gravity') {
         this.slam(false);
-        this.boostCooldown = 0.16;
       } else {
         this.boost(false, this.hasAim ? this.aimX : undefined, this.hasAim ? this.aimY : undefined);
-        this.boostCooldown = 0.12;
       }
+      this.boostCooldown = this.mode.tapCooldown;
     }
     this.stepBall(dt);
     this.updateTrail();
@@ -624,20 +689,22 @@ export class Game {
     const b = this.ball;
     if (this.ballDead) return;
 
-    // A gentle downward pull in the menu, a heavy one in Gravity mode. The
-    // speed floor below means the ball can never settle and the cap keeps it
-    // from running away.
+    // A gentle downward pull in the menu, a heavy one in Gravity mode.
     const gravity = this.phase === 'menu' ? Math.min(this.mode.gravity, 0.3) : this.mode.gravity;
     b.vy += this.mode.baseSpeed * gravity * dt;
 
+    // Speed regulation: below the floor the ball is topped back up (modes
+    // where it must never settle); above cruising speed the excess slowly
+    // bleeds off. With no floor an untouched ball calms down on its own.
+    const { speedFloor } = this.physics();
     const speed = Math.hypot(b.vx, b.vy);
     if (speed > 0.001) {
       const base = this.mode.baseSpeed;
       let targetSpeed = speed;
-      if (speed < base) {
-        targetSpeed = Math.min(base, speed + (base - speed) * Math.min(1, dt * 2.4));
-      } else {
-        targetSpeed = base + (speed - base) * Math.exp(-dt * 0.75);
+      if (speed < speedFloor) {
+        targetSpeed = Math.min(speedFloor, speed + (speedFloor - speed) * Math.min(1, dt * 2.4));
+      } else if (speed > base) {
+        targetSpeed = base + (speed - base) * Math.exp(-dt * this.mode.overspeedDrag);
       }
       const scale = targetSpeed / speed;
       b.vx *= scale;
@@ -673,26 +740,23 @@ export class Game {
     if (d < contact) return false;
 
     // The ball's centre must fit inside a breach with its own radius to spare.
-    // In the menu the ring is a calm backdrop, so it never lets the ball out;
-    // it pops on a timer instead.
     const ballPad = b.r / ring.radius + 0.012;
-    const inBreach =
-      this.phase !== 'menu' &&
-      ring.gaps.some((gap) => {
-        const usable = gap.size - ballPad * 2;
-        return usable > 0 && inArc(angle, ring.rotation + gap.start + ballPad, usable);
-      });
+    const inBreach = ring.gaps.some((gap) => {
+      const usable = gap.size - ballPad * 2;
+      return usable > 0 && inArc(angle, ring.rotation + gap.start + ballPad, usable);
+    });
     if (inBreach) {
       // Reaching any breach is enough to pop the ring. The ball keeps its
       // current position, velocity and trail — only the ring disappears.
+      // The menu demo pops the same way, just without score or haptics.
       if (d >= contact - 0.5) {
-        this.popRing(false);
+        this.popRing(this.phase === 'menu');
         return true;
       }
       return false;
     }
 
-    if (ring.hazardArmed <= 0 && ring.hazards.length > 0) {
+    if (!this.invincible && ring.hazardArmed <= 0 && ring.hazards.length > 0) {
       const reach = ring.radius - b.r - ring.thickness * 0.55;
       if (d >= reach) {
         const pad = b.r / ring.radius;
@@ -705,36 +769,72 @@ export class Game {
       }
     }
 
+    const phys = this.physics();
     const nx = dx / d;
     const ny = dy / d;
     const vn = b.vx * nx + b.vy * ny;
     if (vn > 0) {
-      b.vx -= 2 * vn * nx;
-      b.vy -= 2 * vn * ny;
-      // tiny tangent jitter keeps long rallies from feeling mechanical
-      const tangent = rand(-0.035, 0.035);
-      const cos = Math.cos(tangent);
-      const sin = Math.sin(tangent);
-      const rvx = b.vx * cos - b.vy * sin;
-      const rvy = b.vx * sin + b.vy * cos;
-      b.vx = rvx;
-      b.vy = rvy;
+      // The first wall hit after a slam bounces with its own (softer)
+      // restitution and ends the touch: a held finger stops repeating slams
+      // once the ball has hit a wall, so the next slam needs a fresh tap.
+      let restitution = phys.restitution;
+      if (this.slamPending) {
+        this.slamPending = false;
+        this.boostHeld = false;
+        restitution = this.mode.firstBounce;
+      }
+      // Split the velocity into its into-wall (normal) and along-wall
+      // (tangent) parts. Restitution scales the rebound; friction takes
+      // tangent speed off in proportion to how hard the ball hit.
+      let tx = b.vx - vn * nx;
+      let ty = b.vy - vn * ny;
+      const vt = Math.hypot(tx, ty);
+      if (vt > 0.0001 && phys.wallFriction > 0) {
+        const lost = phys.wallFriction * (1 + restitution) * vn;
+        // Capped, so a steep hit never wipes out all sideways motion (that
+        // would snap the ball onto a line through the centre, see bounce chaos).
+        const keep = Math.max(1 - phys.frictionCap, Math.max(0, vt - lost) / vt);
+        tx *= keep;
+        ty *= keep;
+      }
+      b.vx = tx - vn * restitution * nx;
+      b.vy = ty - vn * restitution * ny;
+      // Bounce chaos: tilt the rebound by a small random angle. Wall friction
+      // snaps shallow hits back through the ring's centre, which can lock the
+      // ball into a repeating path (straight up and down); zero-mean jitter
+      // alone just cancels out. Part of the tilt is a lean that keeps its
+      // direction for several bounces, so the tiny nudges add up instead.
+      // Only real impacts count, not a ball resting on the rim.
+      if (vn > 40 && phys.bounceChaos > 0) {
+        this.bounceLean = clamp(
+          this.bounceLean * BOUNCE_LEAN_MEMORY + rand(-0.35, 0.35),
+          -1,
+          1,
+        );
+        const maxTilt = (phys.bounceChaos * Math.PI) / 180;
+        const tilt = maxTilt * clamp(this.bounceLean + rand(-0.4, 0.4), -1, 1);
+        const cos = Math.cos(tilt);
+        const sin = Math.sin(tilt);
+        const rvx = b.vx * cos - b.vy * sin;
+        const rvy = b.vx * sin + b.vy * cos;
+        b.vx = rvx;
+        b.vy = rvy;
+      }
     }
-    // Never let the ball hug the wall: guarantee a small inward push
-    // after every contact, otherwise a perfectly tangent hit can orbit
-    // the rim forever.
-    const inward = b.vx * nx + b.vy * ny;
-    const minInward = -70;
-    if (inward > minInward) {
-      const kick = minInward - inward;
-      b.vx += nx * kick;
-      b.vy += ny * kick;
+    // Modes with a speed floor never let the ball hug the wall: a small
+    // inward push after every contact stops a perfectly tangent hit from
+    // orbiting the rim forever. Without a floor, gravity and friction pull
+    // the ball off the rim on their own, and it is allowed to settle.
+    if (phys.speedFloor > 0) {
+      const inward = b.vx * nx + b.vy * ny;
+      const minInward = -70;
+      if (inward > minInward) {
+        const kick = minInward - inward;
+        b.vx += nx * kick;
+        b.vy += ny * kick;
+      }
     }
 
-    // A whisper of energy each bounce keeps long rallies alive without
-    // letting the ball accelerate into hyperspeed.
-    b.vx *= 1.006;
-    b.vy *= 1.006;
     const bounced = Math.hypot(b.vx, b.vy);
     if (bounced > this.mode.maxSpeed) {
       const k = this.mode.maxSpeed / bounced;
@@ -744,15 +844,35 @@ export class Game {
     b.x = ring.x + nx * contact * 0.999;
     b.y = ring.y + ny * contact * 0.999;
 
-    const speed = Math.hypot(b.vx, b.vy);
-    const intensity = clamp(speed / this.mode.maxSpeed, 0, 1);
-    this.spawnBounceSparks(ring.x + nx * ring.radius, ring.y + ny * ring.radius, angle, intensity);
-    if (this.time - this.lastBounceSound > 0.035) {
+    // Bounces are sound only: no sparks and no screen shake, so the ball
+    // glides around the rim without visual jitter. A ball resting or rolling
+    // on the rim (tiny impacts) stays silent.
+    if (vn > 40 && this.time - this.lastBounceSound > 0.035) {
+      const intensity = clamp(Math.hypot(b.vx, b.vy) / this.mode.maxSpeed, 0, 1);
       this.sound.bounce(intensity);
       this.lastBounceSound = this.time;
     }
-    this.shake = Math.max(this.shake, 1.2 + intensity * 2.4);
     return false;
+  }
+
+  /**
+   * Wall and speed behaviour for the current phase. The menu demo always
+   * keeps its lively, never-settling feel, whatever the mode's tuning.
+   */
+  private physics(): Pick<
+    GameMode,
+    'restitution' | 'wallFriction' | 'frictionCap' | 'speedFloor' | 'bounceChaos'
+  > {
+    if (this.phase === 'menu') {
+      return {
+        restitution: 1.006,
+        wallFriction: 0,
+        frictionCap: 1,
+        speedFloor: this.mode.baseSpeed,
+        bounceChaos: 2,
+      };
+    }
+    return this.mode;
   }
 
   private boost(silent = false, px?: number, py?: number): void {
@@ -815,6 +935,7 @@ export class Game {
     if (!b || this.ballDead) return;
 
     b.vy += this.mode.slam;
+    this.slamPending = true;
 
     const speed = Math.hypot(b.vx, b.vy);
     if (speed > this.mode.maxSpeed) {
@@ -861,10 +982,11 @@ export class Game {
     const promoted = this.outerRings.shift();
     if (promoted) {
       // The next ring slides inward and becomes the active ring, keeping
-      // its own rotation and breaches from the preview.
+      // its own rotation, breaches and hazards from the preview. Its hazards
+      // are live immediately: escaping straight into one is a death.
       promoted.slot = 0;
       promoted.targetRadius = this.currentRadius() * promoted.radiusJitter;
-      promoted.hazardArmed = 0.7;
+      promoted.hazardArmed = 0;
       promoted.age = 0;
       this.ring = promoted;
     } else {
@@ -932,41 +1054,6 @@ export class Game {
         color,
         text,
         drag: 1.8,
-      }),
-    );
-  }
-
-  private spawnBounceSparks(x: number, y: number, angle: number, intensity: number): void {
-    const count = 3 + Math.round(intensity * 4);
-    const inward = angle + Math.PI;
-    for (let i = 0; i < count; i += 1) {
-      const a = inward + rand(-0.8, 0.8);
-      const speed = rand(40, 130 + intensity * 170);
-      this.push(
-        makeParticle({
-          kind: 'spark',
-          x,
-          y,
-          vx: Math.cos(a) * speed,
-          vy: Math.sin(a) * speed,
-          life: rand(0.18, 0.42),
-          maxLife: 0.42,
-          size: rand(1.2, 2.8),
-          color: `hsl(${this.ring.hue} 100% ${70 + intensity * 20}%)`,
-          drag: 2.5,
-        }),
-      );
-    }
-    this.push(
-      makeParticle({
-        kind: 'ripple',
-        x,
-        y,
-        life: 0.32,
-        maxLife: 0.32,
-        maxRadius: 16 + intensity * 26,
-        color: `hsl(${this.ring.hue} 100% 78%)`,
-        thick: 2,
       }),
     );
   }

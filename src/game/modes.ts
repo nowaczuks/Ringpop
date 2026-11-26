@@ -20,8 +20,47 @@ export interface GameMode {
   boost: number;
   /** Hard speed cap. */
   maxSpeed: number;
+  /**
+   * How fast speed above baseSpeed bleeds off, per second (exponential).
+   * 0 = never; higher = extra speed from slams/falls fades sooner.
+   */
+  overspeedDrag: number;
+  /** Minimum seconds between two taps taking effect (also the hold repeat). */
+  tapCooldown: number;
   /** Downward acceleration as a fraction of baseSpeed per second. */
   gravity: number;
+  /**
+   * Share of the into-wall speed kept on a bounce. 1 = perfectly elastic,
+   * below 1 the walls soak up energy, above 1 each bounce adds a little.
+   */
+  restitution: number;
+  /**
+   * Gravity mode: `restitution` used instead for the first wall hit after a
+   * slam (lower = the slam's rebound is softened). Unused in Magnetism.
+   */
+  firstBounce: number;
+  /**
+   * Wall friction coefficient: along-wall speed lost on a bounce, in
+   * proportion to how hard the ball hit. 0 = frictionless.
+   */
+  wallFriction: number;
+  /**
+   * Largest share (0–1) of the along-wall speed friction may remove in one
+   * hit. 1 lets a steep hit stop all sideways motion, which snaps the ball
+   * back through the ring's centre and can lock it onto a straight line.
+   */
+  frictionCap: number;
+  /**
+   * Bounce chaos: largest random tilt (degrees) added to a wall rebound.
+   * The tilt leans the same way for several bounces, so tiny nudges add up
+   * and break repeating paths (e.g. straight up and down). 0 = off.
+   */
+  bounceChaos: number;
+  /**
+   * Speed (px/s) the ball is always topped back up to. 0 = no floor, so an
+   * untouched ball calms down and can come to rest on the rim.
+   */
+  speedFloor: number;
   /** Downward impulse (px/s) added when the player taps (gravity). */
   slam: number;
   /** Ring spin range in rad/s. */
@@ -56,10 +95,18 @@ export const MODES: Record<ModeId, GameMode> = {
     baseSpeed: 330,
     boost: 200,
     maxSpeed: 1250,
-    gravity: 1.15,
-    slam: 440,
-    spinMin: 0.4,
-    spinMax: 0.8,
+    overspeedDrag: 0.75,
+    tapCooldown: 0.16,
+    gravity: 1.4,
+    restitution: 0.78,
+    firstBounce: 0.5,
+    wallFriction: 0.12,
+    frictionCap: 0.5,
+    bounceChaos: 2,
+    speedFloor: 0,
+    slam: 560,
+    spinMin: 0.2,
+    spinMax: 1.3,
     gapCountMin: 2,
     gapCountMax: 3,
     gapBase: 0.52,
@@ -83,10 +130,18 @@ export const MODES: Record<ModeId, GameMode> = {
     baseSpeed: 310,
     boost: 250,
     maxSpeed: 1100,
+    overspeedDrag: 0.75,
+    tapCooldown: 0.12,
     gravity: 0.16,
+    restitution: 1.006,
+    firstBounce: 1.006,
+    wallFriction: 0,
+    frictionCap: 0.5,
+    bounceChaos: 2,
+    speedFloor: 310,
     slam: 0,
-    spinMin: 0.45,
-    spinMax: 0.85,
+    spinMin: 0.2,
+    spinMax: 1.2,
     gapCountMin: 1,
     gapCountMax: 1,
     gapBase: 0.64,

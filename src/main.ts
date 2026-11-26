@@ -259,6 +259,14 @@ playBtn.addEventListener('click', () => {
   playDefault();
 });
 
+// Tapping anywhere on the menu (outside its buttons) jumps straight into a
+// Gravity run, same as PLAY.
+menu.addEventListener('click', (event) => {
+  if ((event.target as HTMLElement).closest('button')) return;
+  if (game.phase !== 'menu' || !modesPanel.classList.contains('is-hidden')) return;
+  playDefault();
+});
+
 modesBtn.addEventListener('click', () => {
   openModes();
 });
@@ -334,6 +342,8 @@ window.addEventListener('blur', () => game.pointerUp());
 window.addEventListener('keydown', (event) => {
   if (event.code === 'Space') {
     event.preventDefault();
+    // Holding Space auto-repeats keydown; only a fresh press counts as a tap.
+    if (event.repeat) return;
     if (game.phase === 'menu' && modesPanel.classList.contains('is-hidden')) {
       playDefault();
     } else if (game.phase === 'playing' && !game.isPaused()) {
@@ -410,6 +420,11 @@ setHidden(modesPanel, true);
 
 if (import.meta.env.DEV) {
   (window as unknown as { __ringpop?: Game }).__ringpop = game;
+}
+
+// Dev tuning panel: compiled in only for dev builds (see vite.config.ts).
+if (__DEV_PANEL__) {
+  void import('./dev/devPanel').then(({ mountDevPanel }) => mountDevPanel(game));
 }
 
 // Keep the layout safe when the mobile URL bar or keyboard changes the viewport.

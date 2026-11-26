@@ -8,7 +8,7 @@ Built mobile-first (Android via Capacitor), but fully playable in the browser on
 
 ## Gameplay
 
-- **Play** on the menu starts the default **Gravity** mode.
+- **Play** (or a tap anywhere on the menu) starts the default **Gravity** mode.
 - **Gravity mode:** the ball is pulled strongly downward, so its path curves into clear arcs. **Tap/click anywhere to slam the ball downward** — use it to drop through a breach or kick the ball off the rim to dodge a hazard. Rings carry **2–3 breaches and 1–2 hazards**.
 - **Magnetism mode:** the ball is only gently pulled downward. **Tap/click ahead of the ball to pull it towards your finger**; hold to keep boosting and slide to keep steering. Rings carry a single breach.
 - The ring you are inside is the **centre ring**. The **next two rings are visible outside it**, each rotating independently with its own breaches and hazard layout. When you pop the centre, the next ring slides inward and becomes the new centre.
@@ -32,9 +32,9 @@ The big **PLAY** button starts **Gravity**. The subtler **GAMEMODES** row under 
 | Action | Gravity | Magnetism |
 | --- | --- | --- |
 | Tap / click | Slam the ball downward | Pull the ball towards the pointer |
-| Hold | Repeated downward slams | Keep pulling towards the pointer |
+| Hold | Repeated slams until the ball touches a wall; then tap again | Keep pulling towards the pointer |
 | Drag | — | Keep steering towards the pointer |
-| Start (from menu) | Tap **PLAY** / `Space` | Tap **GAMEMODES → Magnetism** |
+| Start (from menu) | Tap anywhere / **PLAY** / `Space` | Tap **GAMEMODES → Magnetism** |
 | Pause | Pause button / `Esc` | Pause button / `Esc` |
 | Play again (results) | **PLAY AGAIN** / `Enter` | **PLAY AGAIN** / `Enter` |
 
@@ -76,12 +76,45 @@ npx tsc --noEmit
 
 ---
 
+## Dev tuning panel
+
+A **DEV** pill in the bottom-left corner opens a panel for tuning the physics live while you play. It is compiled in only for dev builds; normal builds contain none of its code.
+
+| Build | Dev panel |
+| --- | --- |
+| `npm run dev` | ✅ always |
+| `npm run build:dev` / `npm run apk:dev` | ✅ |
+| `npm run build` / `npm run apk` | ❌ compiled out |
+
+The switch is the `__DEV_PANEL__` constant in `vite.config.ts` (on for the dev server and `--mode devtools` builds).
+
+What the panel does:
+
+- **Gravity / Magnetism tabs** pick which mode's values you edit (it opens on the mode you're playing).
+- **Physics:** gravity, wall bounce (`restitution`), wall friction, friction cap, bounce chaos, speed floor, cruise speed, speed bleed (`overspeedDrag`), max speed. **Taps:** slam and first bounce (Gravity) or pull (Magnetism), tap cooldown. **Rings:** spin min/max, gap size (new rings only).
+- Each value has a slider plus −/+ buttons for fine steps; the hint shows the shipped default, and changed values turn the mode's accent colour.
+- The live readout shows the ball's current speed and the effective gravity in px/s².
+- **No death** makes hazards act as plain wall (for this session only).
+- Tuning applies on the next frame and is **saved on the device** (`ringpop.dev.tuning.v1`) until you press **Reset**.
+- **Copy values** exports the current mode's values in `modes.ts` format, marking what changed (`gravity: 1.6, // was 1.4`), ready to paste into `src/game/modes.ts` to make them the new defaults.
+
+---
+
 ## Android build
 
 The native project lives in `android/`. Web assets are copied there with Capacitor.
 
+One-liners that build the web bundle, sync it and assemble the debug APK:
+
 ```bash
-npm run build
+npm run apk        # normal APK (no dev panel)
+npm run apk:dev    # testing APK with the dev tuning panel
+```
+
+Or step by step:
+
+```bash
+npm run build      # or: npm run build:dev
 npx cap sync android
 ```
 
@@ -112,7 +145,7 @@ adb install -r android/app/build/outputs/apk/debug/app-debug.apk
 - `ANDROID_HOME` / `ANDROID_SDK_ROOT` pointing at the SDK
 - Gradle is provided by the wrapper (`./gradlew`), so no separate Gradle install is needed
 
-> On this machine the native project has been generated, but the Android SDK/Gradle toolchain is not installed, so the APK still needs to be built on a machine with Android Studio (or after installing the SDK and accepting licences).
+> On the dev machine the SDK lives in `~/Android/Sdk` (user-owned, so `sdkmanager` / `android sdk` can write to it without sudo). Gradle finds it through `android/local.properties` (`sdk.dir=…`, gitignored), which takes priority over a system-wide `ANDROID_HOME`. Installed packages: `platform-tools`, `platforms/android-36`, `build-tools/35.0.0`.
 
 ### Release signing (short version)
 
@@ -166,6 +199,9 @@ game/
 ├── src/
 │   ├── main.ts                # UI wiring, flow, input, native integration
 │   ├── styles.css             # all UI styling, responsive + animations
+│   ├── env.d.ts               # __DEV_PANEL__ build flag type
+│   ├── dev/
+│   │   └── devPanel.ts        # dev tuning panel (dev builds only)
 │   └── game/
 │       ├── Game.ts            # engine: physics, rings, hazards, particles
 │       ├── modes.ts           # per-mode tuning values
@@ -187,10 +223,16 @@ game/
 - Each ring stores a sorted `gaps` array of local angles. Breaches are spread around the ring (2–3 in Gravity, 1 in Magnetism) and the world position of each moves every frame with the ring's rotation.
 - **Reaching any breach pops the ring immediately** (with angular padding for the ball radius). This avoids the ball rattling on a gap lip and makes scoring feel responsive.
 - **A pop never moves the ball.** It keeps its current position, velocity and trail, so momentum carries straight into the next ring.
-- Gravity is mode-specific: `1.15 × baseSpeed` per second in Gravity, `0.16 × baseSpeed` in Magnetism (and a softened value in the menu). The speed floor keeps the ball moving, the speed cap keeps it controllable, and a tiny `1.006×` nudge on each bounce stops rallies from fizzling out.
-- Gravity mode taps add a fixed downward impulse (`slam`), never a directional boost. Magnetism keeps the original toward-pointer boost with a hold repeat.
-- A minimum inward impulse after every wall bounce prevents the ball from orbiting the rim forever.
-- Hazards are arcs placed so they never overlap any breach. They arm shortly after a ring appears, then kill on contact (including a small ball-radius pad).
+- Gravity is mode-specific: `1.4 × baseSpeed` per second in Gravity, `0.16 × baseSpeed` in Magnetism (and a softened value in the menu). Speed above `baseSpeed` slowly bleeds off and `maxSpeed` caps it.
+- Walls are tuned per mode in `modes.ts`: `restitution` (share of into-wall speed kept on a bounce), `wallFriction` (along-wall speed lost per bounce, proportional to impact), `frictionCap` (most of the along-wall speed friction may remove in one hit), `bounceChaos` (random rebound tilt, degrees) and `speedFloor` (speed the ball is always topped back up to).
+  - **Bounce chaos vs. straight lines:** if friction could remove *all* sideways speed, every steep hit would rebound exactly through the ring's centre, and the ball locked onto a straight up-and-down line. Capping friction at 50% and tilting each real rebound by up to `bounceChaos` degrees (≈0.7° on average) breaks that up. The tilt leans the same way for several bounces (`BOUNCE_LEAN_MEMORY` in `Game.ts`), so the nudges add up instead of cancelling. Measured with random tapping: the ball moves vertically ~11% of the time instead of ~90%, with no straight stretch longer than a few seconds.
+  - **Gravity:** `restitution 0.78`, `wallFriction 0.12`, `frictionCap 0.5`, `bounceChaos 2`, `speedFloor 0`. The walls soak up energy, so an untouched ball calms down and comes to rest at the bottom of the ring within a few seconds. A resting ball drops through a breach when one rotates under it — or dies if a hazard gets there first. A slam from rest bounces it most of the way across the ring.
+  - **Magnetism:** `restitution 1.006`, `wallFriction 0`, `speedFloor 310`. The ball never settles; a minimum inward impulse after every bounce stops it orbiting the rim forever.
+  - **Menu demo:** always uses the lively Magnetism-style walls, whatever the mode.
+- Gravity mode taps add a fixed downward impulse (`slam`), never a directional boost. Holding repeats slams only until the ball's first wall touch; that touch ends the hold, so each further slam needs a fresh tap (a held Space key's auto-repeat is ignored too). The first wall hit after a slam bounces with `firstBounce` (default 0.5) instead of `restitution`; later bounces are normal. Magnetism keeps the original toward-pointer boost with a hold repeat.
+- Wall bounces only make a sound (no sparks or screen shake); impacts slower than 40 px/s are silent, so a resting ball is quiet.
+- Hazards are arcs placed so they never overlap any breach. A ring's hazards are live the moment it becomes the centre ring, so escaping a breach straight into the next ring's hazard is a death.
+- Each ring rolls its own spin (`spinMin`–`spinMax`, random direction) and re-rolls if it would turn almost like the ring just inside it.
 - Rendering avoids `shadowBlur` and per-frame gradients: glows are layered translucent strokes, the ball uses a cached offscreen sprite, and preview rings use a reduced detail pass. The DOM avoids `backdrop-filter` over the live canvas. This keeps the game at 60 fps even under software rendering.
 - Records are stored per overall and per mode: `ringpop.best.v1`. Mute: `ringpop.muted.v1`. Last mode: `ringpop.lastmode.v1`.
 - In development builds only, `window.__ringpop` exposes the `Game` instance for debugging/automated tests.
