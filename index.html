@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#05060f" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="description" content="Ringpop — a one-finger arcade game about popping rotating rings." />
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+    <title>Ringpop</title>
+  </head>
+  <body>
+    <div id="app">
+      <div class="aurora aurora-a" aria-hidden="true"></div>
+      <div class="aurora aurora-b" aria-hidden="true"></div>
+      <div class="grain" aria-hidden="true"></div>
+
+      <canvas id="stage" aria-hidden="true"></canvas>
+
+      <!-- ------------------------------------------------------------------ HUD -->
+      <section id="hud" class="hud is-hidden" aria-live="polite">
+        <div class="hud-top">
+          <div class="mode-chip"><span id="hud-mode">GRAVITY</span></div>
+          <div class="hud-center">
+            <div id="score" class="score">0</div>
+            <div class="score-label">CIRCLES POPPED</div>
+          </div>
+          <div class="hud-right">
+            <button id="pause-btn" class="icon-btn small" aria-label="Pause">
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <rect x="7" y="5" width="3.4" height="14" rx="1.4" fill="currentColor" />
+                <rect x="13.6" y="5" width="3.4" height="14" rx="1.4" fill="currentColor" />
+              </svg>
+            </button>
+            <div class="hud-best">BEST <strong id="hud-best">0</strong></div>
+          </div>
+        </div>
+
+        <div id="record-toast" class="record-toast" role="status">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path
+              d="M12 3.5l2.65 5.37 5.93.86-4.29 4.18 1.01 5.9L12 16.99l-5.3 2.82 1.01-5.9L3.42 9.73l5.93-.86L12 3.5z"
+              fill="currentColor"
+            />
+          </svg>
+          <span>NEW RECORD</span>
+        </div>
+
+        <div id="boost-hint" class="boost-hint">TAP TO SLAM DOWN</div>
+      </section>
+
+      <!-- ----------------------------------------------------------------- menu -->
+      <section id="menu" class="screen menu">
+        <header class="menu-top">
+          <button id="sound-btn" class="icon-btn" aria-label="Mute sound" aria-pressed="false">
+            <svg class="icon-sound" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M4 9.5v5h3.4L12 18.5v-13L7.4 9.5H4z" fill="currentColor" />
+              <path
+                d="M15.5 9a4.2 4.2 0 010 6M18 6.6a7.6 7.6 0 010 10.8"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+              />
+            </svg>
+            <svg class="icon-muted" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M4 9.5v5h3.4L12 18.5v-13L7.4 9.5H4z" fill="currentColor" />
+              <path d="M16 9.5l5 5M21 9.5l-5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+            </svg>
+          </button>
+
+          <div class="best-pill"><span>BEST</span><strong id="menu-best">0</strong></div>
+        </header>
+
+        <div class="menu-brand">
+          <div class="brand-orbit" aria-hidden="true"><span></span></div>
+          <h1 class="logo">RING<span>POP</span></h1>
+        </div>
+
+        <div class="menu-actions">
+          <button id="play-btn" class="play-btn" aria-label="Play Gravity mode">
+            <span class="play-halo" aria-hidden="true"></span>
+            <span class="play-halo play-halo-2" aria-hidden="true"></span>
+            <span class="play-text">PLAY</span>
+            <span class="play-sub">tap to slam</span>
+          </button>
+          <p class="play-caption">gravity mode · one finger</p>
+
+          <button id="modes-btn" class="modes-btn">
+            <span class="modes-dot" aria-hidden="true"></span>
+            GAMEMODES
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M8 5l7 7-7 7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
+        </div>
+
+        <footer class="menu-foot">
+          <span class="foot-line"></span>
+          <span>ONE FINGER · ONE GOAL</span>
+          <span class="foot-line"></span>
+        </footer>
+      </section>
+
+      <!-- ----------------------------------------------------------- game over -->
+      <section id="gameover" class="overlay is-hidden" aria-hidden="true">
+        <div id="go-card" class="result-card">
+          <p class="eyebrow">RUN OVER</p>
+          <div class="result-score"><span id="go-score">0</span></div>
+          <p class="result-label">CIRCLES POPPED</p>
+          <div id="go-record" class="record-badge is-hidden">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path
+                d="M12 3.5l2.65 5.37 5.93.86-4.29 4.18 1.01 5.9L12 16.99l-5.3 2.82 1.01-5.9L3.42 9.73l5.93-.86L12 3.5z"
+                fill="currentColor"
+              />
+            </svg>
+            NEW RECORD
+          </div>
+          <div class="result-best">BEST <strong id="go-best">0</strong></div>
+          <div class="result-actions">
+            <button id="again-btn" class="btn primary">PLAY AGAIN</button>
+            <button id="menu-btn" class="btn ghost">MENU</button>
+          </div>
+          <p id="go-mode" class="result-mode">GRAVITY MODE</p>
+        </div>
+      </section>
+
+      <!-- --------------------------------------------------------------- pause -->
+      <section id="pause-overlay" class="overlay is-hidden" aria-hidden="true">
+        <div class="result-card compact">
+          <p class="eyebrow">PAUSED</p>
+          <div class="pause-score" id="pause-score">0</div>
+          <p class="result-label">CIRCLES POPPED</p>
+          <div class="result-actions">
+            <button id="resume-btn" class="btn primary">RESUME</button>
+            <button id="quit-btn" class="btn ghost">QUIT RUN</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- --------------------------------------------------------------- modes -->
+      <div id="modes-panel" class="sheet-wrap is-hidden" aria-hidden="true">
+        <div class="sheet-backdrop" data-close></div>
+        <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="modes-title">
+          <div class="sheet-handle" aria-hidden="true"></div>
+          <div class="sheet-head">
+            <div>
+              <p class="eyebrow">PICK YOUR LOOP</p>
+              <h2 id="modes-title">Gamemodes</h2>
+            </div>
+            <button id="modes-close" class="icon-btn small" aria-label="Close gamemodes">
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
+              </svg>
+            </button>
+          </div>
+          <div id="mode-list" class="mode-list"></div>
+          <p class="sheet-note">PLAY starts Gravity. Pick Magnetism to steer with your finger instead.</p>
+        </div>
+      </div>
+
+      <div id="dom-confetti" class="dom-confetti" aria-hidden="true"></div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
