@@ -66,7 +66,10 @@ export interface GameMode {
   /** Ring spin range in rad/s. */
   spinMin: number;
   spinMax: number;
-  /** How many breaches a ring can have. */
+  /**
+   * How many breaches a ring can have. The count follows the ring's spin:
+   * the slowest rings get gapCountMax, the fastest only gapCountMin.
+   */
   gapCountMin: number;
   gapCountMax: number;
   /** Gap size in radians (start, and minimum after shrinking). */
@@ -75,6 +78,8 @@ export interface GameMode {
   gapStep: number;
   /** First ring index that may carry hazards. */
   safeRings: number;
+  /** Hazards every armed ring gets; chance rolls add more, up to hazardMax. */
+  hazardMin: number;
   hazardChance: number;
   hazardStep: number;
   hazardChanceMax: number;
@@ -107,12 +112,13 @@ export const MODES: Record<ModeId, GameMode> = {
     slam: 560,
     spinMin: 0.2,
     spinMax: 1.3,
-    gapCountMin: 2,
-    gapCountMax: 3,
+    gapCountMin: 1,
+    gapCountMax: 4,
     gapBase: 0.52,
     gapMin: 0.33,
     gapStep: 0.008,
     safeRings: 2,
+    hazardMin: 0,
     hazardChance: 0.72,
     hazardStep: 0.05,
     hazardChanceMax: 0.96,
@@ -148,10 +154,11 @@ export const MODES: Record<ModeId, GameMode> = {
     gapMin: 0.34,
     gapStep: 0.011,
     safeRings: 1,
+    hazardMin: 2,
     hazardChance: 0.32,
     hazardStep: 0.04,
     hazardChanceMax: 0.85,
-    hazardMax: 2,
+    hazardMax: 3,
     radiusFactor: 1,
   },
 };

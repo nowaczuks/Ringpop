@@ -8,6 +8,7 @@
  */
 import type { Game } from '../game/Game';
 import { MODES, MODE_LIST, type GameMode, type ModeId } from '../game/modes';
+import { getBest, resetScores } from '../game/storage';
 
 type NumKey = {
   [K in keyof GameMode]: GameMode[K] extends number ? K : never;
@@ -61,6 +62,10 @@ const GROUPS: Group[] = [
       { key: 'spinMin', label: 'Spin min', hint: 'rad/s', min: 0, max: 3, step: 0.05 },
       { key: 'spinMax', label: 'Spin max', hint: 'rad/s', min: 0, max: 3, step: 0.05 },
       { key: 'gapBase', label: 'Gap size', hint: 'rad on the first ring (shrinks per ring)', min: 0.2, max: 1.4, step: 0.01 },
+      { key: 'gapCountMax', label: 'Gaps, slow ring', hint: 'breaches on the slowest-spinning rings', min: 1, max: 6, step: 1 },
+      { key: 'gapCountMin', label: 'Gaps, fast ring', hint: 'breaches on the fastest-spinning rings', min: 1, max: 6, step: 1 },
+      { key: 'hazardMin', label: 'Hazards min', hint: 'danger zones on every armed ring', min: 0, max: 5, step: 1 },
+      { key: 'hazardMax', label: 'Hazards max', hint: 'cap after chance rolls (more likely on later rings)', min: 0, max: 5, step: 1 },
     ],
   },
 ];
@@ -108,7 +113,12 @@ function button(className: string, text: string): HTMLButtonElement {
   return b;
 }
 
-export function mountDevPanel(game: Game): void {
+export interface DevPanelHooks {
+  /** Called after the best scores were reset, so the UI can redraw them. */
+  onScoresReset?: () => void;
+}
+
+export function mountDevPanel(game: Game, hooks: DevPanelHooks = {}): void {
   // Snapshot the shipped defaults before applying saved tuning.
   const defaults = {} as Record<ModeId, Record<NumKey, number>>;
   for (const m of MODE_LIST) {
@@ -173,6 +183,10 @@ export function mountDevPanel(game: Game): void {
   const resetBtn = button('devp-btn', 'Reset');
   actions.append(copyBtn, resetBtn);
 
+  const scoreActions = h('div', 'devp-actions');
+  const scoresBtn = button('devp-btn devp-danger', 'Reset best scores');
+  scoreActions.append(scoresBtn);
+
   const out = h('textarea', 'devp-out');
   out.readOnly = true;
   out.hidden = true;
@@ -180,7 +194,7 @@ export function mountDevPanel(game: Game): void {
 
   const note = h('p', 'devp-note', 'Changes apply live and stay saved on this device until reset.');
 
-  panel.append(head, stats, body, godLabel, actions, out, note);
+  panel.append(head, stats, body, godLabel, actions, out, scoreActions, note);
   document.body.append(toggle, panel);
 
   // ------------------------------------------------------------------ state
@@ -338,6 +352,31 @@ export function mountDevPanel(game: Game): void {
     out.hidden = true;
     render();
   });
+
+  // Two taps: the first arms the button for a few seconds, the second wipes
+  // the records, so a stray tap never loses them.
+  let armed = 0;
+  const disarm = (label = 'Reset best scores'): void => {
+    window.clearTimeout(armed);
+    armed = 0;
+    scoresBtn.classList.remove('is-armed');
+    scoresBtn.textContent = label;
+  };
+  scoresBtn.addEventListener('click', () => {
+    if (!armed) {
+      scoresBtn.classList.add('is-armed');
+      scoresBtn.textContent = `Tap again to reset (best ${getBest()})`;
+      armed = window.setTimeout(() => disarm(), 4000);
+      return;
+    }
+    resetScores();
+    game.reloadBest();
+    hooks.onScoresReset?.();
+    disarm('Scores reset ✓');
+    window.setTimeout(() => {
+      if (!armed) scoresBtn.textContent = 'Reset best scores';
+    }, 1600);
+  });
 }
 
 function injectStyles(): void {
@@ -459,6 +498,8 @@ function injectStyles(): void {
   letter-spacing: 0.04em;
   cursor: pointer;
 }
+.devp-danger { border-color: rgba(255, 92, 120, 0.4); color: #ff9db0; }
+.devp-danger.is-armed { background: rgba(255, 59, 92, 0.22); border-color: #ff5c78; color: #fff; }
 .devp-out {
   width: 100%;
   margin-top: 10px;

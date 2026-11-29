@@ -49,6 +49,11 @@ export function submitScore(score: number, mode: ModeId): { best: number; record
   return { best: data.overall, record };
 }
 
+/** Forget every best score on this device (overall and per mode). */
+export function resetScores(): void {
+  write({ overall: 0, modes: {} });
+}
+
 export function isMuted(): boolean {
   try {
     return localStorage.getItem(MUTE_KEY) === '1';

@@ -424,7 +424,14 @@ if (import.meta.env.DEV) {
 
 // Dev tuning panel: compiled in only for dev builds (see vite.config.ts).
 if (__DEV_PANEL__) {
-  void import('./dev/devPanel').then(({ mountDevPanel }) => mountDevPanel(game));
+  void import('./dev/devPanel').then(({ mountDevPanel }) =>
+    mountDevPanel(game, {
+      onScoresReset: () => {
+        refreshBests();
+        renderModes();
+      },
+    }),
+  );
 }
 
 // Keep the layout safe when the mobile URL bar or keyboard changes the viewport.
